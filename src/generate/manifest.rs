@@ -9,6 +9,7 @@ use std::path::Path;
 #[derive(Serialize)]
 struct Manifest {
     version: u32,
+    schema_fingerprints: BTreeMap<String, String>,
     session_schema: BTreeMap<String, FieldSchema>,
     queries: BTreeMap<String, QueryManifest>,
 }
@@ -20,6 +21,8 @@ struct QueryManifest {
     primary_db: String,
     attached_dbs: Vec<String>,
     input_schema: BTreeMap<String, FieldSchema>,
+    #[serde(skip_serializing_if = "crate::schema_lifecycle::WriteTypes::is_empty")]
+    write_types: crate::schema_lifecycle::WriteTypes,
     session_args: Vec<String>,
     optional_input_args: Vec<String>,
     json_input_args: Vec<String>,
@@ -94,6 +97,24 @@ fn write_manifest(
 ) {
     let manifest = Manifest {
         version: 1,
+        schema_fingerprints: context
+            .database
+            .schemas
+            .iter()
+            .filter_map(|schema| {
+                let (source, identities) = super::to_string::standalone_schema(context, schema);
+                let standalone = crate::db::bundle::load_standalone_schema(
+                    &schema.namespace,
+                    &source,
+                    &identities,
+                )
+                .ok()?;
+                Some((
+                    schema.namespace.clone(),
+                    crate::schema_contract::runtime_fingerprint(&standalone),
+                ))
+            })
+            .collect(),
         session_schema: session_schema(context),
         queries: queries
             .into_iter()
@@ -117,6 +138,7 @@ fn query_manifest(
         primary_db: query_info.primary_db.clone(),
         attached_dbs: sorted_strings(&query_info.attached_dbs),
         input_schema: input_schema(context, query),
+        write_types: crate::schema_lifecycle::WriteTypes::for_query(context, query),
         session_args: session_args(&query_info.variables),
         optional_input_args: query
             .args

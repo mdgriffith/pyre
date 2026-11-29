@@ -3679,6 +3679,7 @@ query Dashboard {
 #[test]
 fn manifest_load_reads_generated_manifest_file() -> Result<(), Box<dyn std::error::Error>> {
     let manifest = Manifest {
+        schema_fingerprints: Default::default(),
         version: 1,
         session_schema: Default::default(),
         queries: Default::default(),

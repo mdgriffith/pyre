@@ -18,6 +18,8 @@ impl Manifest {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Manifest {
     pub version: u32,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub schema_fingerprints: HashMap<String, String>,
     pub session_schema: HashMap<String, FieldSchema>,
     pub queries: HashMap<String, QueryManifest>,
 }
@@ -31,6 +33,8 @@ pub struct QueryManifest {
     #[serde(default)]
     pub attached_dbs: Vec<String>,
     pub input_schema: HashMap<String, FieldSchema>,
+    #[serde(default)]
+    pub write_types: crate::schema_lifecycle::WriteTypes,
     pub session_args: Vec<String>,
     pub optional_input_args: Vec<String>,
     pub json_input_args: Vec<String>,
