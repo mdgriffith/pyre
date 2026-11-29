@@ -7,7 +7,10 @@ pub fn standalone_schema_to_string(context: &typecheck::Context, schema: &ast::S
     standalone_schema(context, schema).0
 }
 
-/// Produce ordinary schema text and the separate resolved external identities.
+/// Produce the canonical standalone contract: ordinary schema text and exactly
+/// its resolved external identity dependencies (including session/imported types).
+/// Bundle authoring and generated runtime helpers must consume this pair together;
+/// the project's identity-resolution registry is not the dependency contract.
 pub fn standalone_schema(
     context: &typecheck::Context,
     schema: &ast::Schema,

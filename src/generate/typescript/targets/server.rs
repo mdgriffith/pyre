@@ -27,8 +27,9 @@ pub fn generate_schema(
     content.push_str("});\n\n");
     content.push_str("export const databases = {\n");
     for schema in &database.schemas {
-        let source = crate::generate::to_string::standalone_schema_to_string(context, schema);
-        let identities = crate::typecheck::project_external_identities(context, &schema.namespace);
+        // Keep generated startup checks and finalized bundle authoring on the
+        // same standalone dependency contract.
+        let (source, identities) = crate::generate::to_string::standalone_schema(context, schema);
         content.push_str(&format!(
             "  {}: database({}, {}, {}),\n",
             serde_json::to_string(&schema.namespace).expect("namespace should serialize"),

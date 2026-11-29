@@ -18,8 +18,9 @@ pub fn generate_schema(
     let mut used_modules = HashSet::new();
     for schema in &database.schemas {
         let module = unique_name(&to_snake_name(&schema.namespace), &mut used_modules);
-        let source = crate::generate::to_string::standalone_schema_to_string(context, schema);
-        let identities = crate::typecheck::project_external_identities(context, &schema.namespace);
+        // A generated runtime must use the same dependency contract as a
+        // finalized bundle, not the project's larger identity-resolution registry.
+        let (source, identities) = crate::generate::to_string::standalone_schema(context, schema);
         result.push_str(&format!("pub mod {module} {{\n"));
         result.push_str(&format!(
             "    pub const NAME: &str = {:?};\n",

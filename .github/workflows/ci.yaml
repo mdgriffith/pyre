@@ -73,6 +73,9 @@ jobs:
       - name: Run tests
         run: cargo test --locked
 
+      - name: Test packed release artifacts and preserved-schema upgrades
+        run: bun run release:smoke
+
       - name: Test remote disposable workflows against libSQL
         env:
           PYRE_TEST_SQLD_URL: http://127.0.0.1:18080

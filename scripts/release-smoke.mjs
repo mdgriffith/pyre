@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const rootDir = process.cwd();
@@ -108,7 +108,31 @@ const verify = Bun.spawnSync(["bun", "run", "verify.mjs"], {
 });
 
 if (verify.exitCode !== 0) {
-  throw new Error("Installed package verification failed");
+    throw new Error("Installed package verification failed");
 }
+
+// Exercise the native release CLI and installed runtime together. Do not use a
+// debug/workspace CLI or a handwritten substitute for its generated helpers.
+function run(command, cwd = rootDir) {
+  const result = Bun.spawnSync(command, { cwd, stdout: "inherit", stderr: "inherit" });
+  if (result.exitCode !== 0) throw new Error(`Release contract check failed: ${command.join(" ")}`);
+}
+
+const targetDir = join(rootDir, "target");
+run(["cargo", "build", "--locked", "--release", "--bin", "pyre", "--target-dir", targetDir]);
+const binary = process.platform === "win32" ? "pyre.exe" : "pyre";
+const archive = join(rootDir, ".artifacts", "pyre-smoke-cli.tar.gz");
+run(["tar", "-czf", archive, "-C", join(targetDir, "release"), binary]);
+const binDir = join(smokeDir, "bin");
+mkdirSync(binDir);
+run(["tar", "-xzf", archive, "-C", binDir]);
+const contractDir = join(smokeDir, "schema-contract");
+mkdirSync(contractDir);
+copyFileSync(
+  join(rootDir, "scripts", "fixtures", "release-schema-smoke.ts"),
+  join(contractDir, "verify.ts"),
+);
+const version = JSON.parse(readFileSync(join(rootDir, "packages", "server", "package.json"), "utf8")).version;
+run(["bun", "run", "verify.ts", join(binDir, binary), version], contractDir);
 
 console.log("Smoke install passed in .artifacts/smoke-install");

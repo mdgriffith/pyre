@@ -81,6 +81,9 @@ pub async fn ensure_database(
     ensure_database_with_external_identities(conn, schema_name, schema_source, &[]).await
 }
 
+/// Check a standalone contract using exactly its external identity dependencies.
+/// For preserved databases these identities participate in the finalized runtime
+/// fingerprint; an unfiltered project resolution registry is not interchangeable.
 pub async fn ensure_database_with_external_identities(
     conn: &libsql::Connection,
     schema_name: &str,

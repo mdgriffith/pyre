@@ -1155,6 +1155,8 @@ pub fn external_identity<'a>(
 
 /// Authoritative candidates for resolving another namespace's stored schema.
 /// Call only with a successfully checked project context.
+/// This is a resolution registry, not a standalone schema's dependency contract.
+/// Generated helpers and bundle authoring must use `generate::to_string::standalone_schema`.
 pub fn project_external_identities(
     context: &Context,
     namespace: &str,
