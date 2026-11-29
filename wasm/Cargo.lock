@@ -451,7 +451,7 @@ dependencies = [
 
 [[package]]
 name = "pyre"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "chrono",
  "clap",
@@ -468,7 +468,7 @@ dependencies = [
 
 [[package]]
 name = "pyre-wasm"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "console_log",
  "js-sys",
