@@ -304,7 +304,7 @@ query GetEntities {
 fn elm_keeps_recursive_historical_reads_and_uses_writable_shapes_everywhere_else() {
     let source = r#"
 @syncable(false)
-type Tree = Leaf { json Json } @deprecated | Branch { next List<Forest?> } | Stump @retired
+type Tree = Leaf { json Json } @deprecated | Branch { next List<Forest?> } | Nothing | Stump @retired
 type Forest = Grove { trees Dict<Tree> }
 type Former = Gone @retired
 record Event {
@@ -352,6 +352,8 @@ query ReadEvents { event { id tree forest former } }
     assert!(writable.contains("Grove { trees : Dict String Tree }"));
     assert!(writable.contains("type alias Former =\n    Basics.Never"));
     assert!(writable.contains("Leaf { json : Db.Json }"));
+    assert!(writable.contains("Db.Nothing ->\n            Maybe.Just Nothing"));
+    assert!(writable.contains("Maybe.Nothing ->\n            Maybe.Just Maybe.Nothing"));
     assert!(writable.contains("(Decode.dict decodeTree)"));
     assert!(writable.contains("(traverseDict fromTree payload.trees)"));
     assert!(!writable.contains("Stump") && !writable.contains("Gone"));
@@ -369,7 +371,7 @@ query ReadEvents { event { id tree forest former } }
     assert!(input.contains("name = \"Leaf\""));
     assert!(!input.contains("Stump"));
     let editor = source("Db/Edit/Event/Editor.elm");
-    assert!(editor.contains("choices = [ \"Leaf\", \"Branch\" ]"));
+    assert!(editor.contains("choices = [ \"Leaf\", \"Branch\", \"Nothing\" ]"));
     assert!(editor.contains(
         "Internal.baseline (Db.Write.fromTree >> Maybe.map Input.TreeValue) Db.Encode.tree"
     ));

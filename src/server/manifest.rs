@@ -18,6 +18,8 @@ impl Manifest {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Manifest {
     pub version: u32,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub schema_fingerprints: HashMap<String, String>,
     pub session_schema: HashMap<String, FieldSchema>,
     pub queries: HashMap<String, QueryManifest>,
 }

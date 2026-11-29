@@ -6,6 +6,7 @@ use super::{
 };
 use crate::db::bundle::{
     author::{self, Draft},
+    execute::{self, Application, Binding},
     Bundle, BundleHash, History, MIGRATION_PATH, SCHEMA_PATH,
 };
 use serde::{Deserialize, Serialize};
@@ -155,9 +156,14 @@ impl FilesystemCatalog {
         Ok(candidate)
     }
 
-    /// Mark a history as potentially used before attempting a CLI application.
-    /// This fails closed when the target's commit outcome is uncertain.
-    pub fn note_application(&self, history: &History) -> Result<(), Error> {
+    /// Reserve one artifact before starting its transaction. The reservation
+    /// survives a crash or uncertain outcome, but a confirmed failure can remove
+    /// it without touching concurrent attempts or earlier evidence.
+    fn begin_application(
+        &self,
+        history: &History,
+        hash: &BundleHash,
+    ) -> Result<Option<PathBuf>, Error> {
         let scope = self.migration_root.join(history.namespace());
         let _lock = lock(&scope)?;
         let current = self.read_history(history.namespace())?;
@@ -177,13 +183,103 @@ impl FilesystemCatalog {
         if optional_metadata(&evidence)?.is_none() {
             at(&evidence, fs::create_dir(&evidence))?;
         }
-        for bundle in history.bundles() {
-            let marker = evidence.join(bundle.hash().to_string());
-            if optional_metadata(&marker)?.is_none() {
-                write_file(&marker, &[])?;
+        let marker = evidence.join(hash.to_string());
+        if let Some(metadata) = optional_metadata(&marker)? {
+            if !metadata.is_dir() || optional_metadata(&marker.join("applied"))?.is_some() {
+                return Ok(None);
+            }
+        } else {
+            at(&marker, fs::create_dir(&marker))?;
+        }
+        let attempt = marker.join(uuid::Uuid::now_v7().to_string());
+        write_file(&attempt, &[])?;
+        Ok(Some(attempt))
+    }
+
+    fn finish_application(&self, attempt: &Path, applied: bool) -> Result<(), Error> {
+        let marker = attempt.parent().unwrap();
+        let scope = marker.parent().unwrap().parent().unwrap();
+        let _lock = lock(scope)?;
+        if applied {
+            let permanent = marker.join("applied");
+            at(&permanent, fs::rename(attempt, &permanent))?;
+        } else {
+            at(attempt, fs::remove_file(attempt))?;
+            if at(marker, fs::read_dir(marker))?.next().is_none() {
+                at(marker, fs::remove_dir(marker))?;
             }
         }
         Ok(())
+    }
+
+    async fn with_application<T>(
+        &self,
+        history: &History,
+        hash: &BundleHash,
+        run: impl std::future::Future<Output = Result<T, execute::Error>>,
+    ) -> Result<T, execute::Error> {
+        let attempt = self
+            .begin_application(history, hash)
+            .map_err(|e| execute::Error::NotApplied(e.to_string()))?;
+        let result = run.await;
+        if let Some(attempt) = attempt {
+            match &result {
+                // The reservation itself is sufficient evidence if consolidation fails.
+                Ok(_) => {
+                    let _ = self.finish_application(&attempt, true);
+                }
+                Err(execute::Error::NotApplied(_) | execute::Error::RolledBack(_)) => {
+                    let _ = self.finish_application(&attempt, false);
+                }
+                Err(execute::Error::OutcomeUnknown(_)) => (),
+            }
+        }
+        result
+    }
+
+    pub async fn apply_to(
+        &self,
+        conn: &libsql::Connection,
+        history: &History,
+        initialize: bool,
+    ) -> Result<Vec<Application>, execute::Error> {
+        if history.bundles().is_empty() {
+            return Err(execute::Error::NotApplied(
+                "no finalized migrations in this namespace".into(),
+            ));
+        }
+        let mut results = Vec::new();
+        for (index, bundle) in history.bundles().iter().enumerate() {
+            results.push(
+                self.with_application(
+                    history,
+                    bundle.hash(),
+                    execute::run_step(
+                        conn,
+                        history,
+                        index,
+                        Binding::Filesystem,
+                        initialize && index == 0,
+                    ),
+                )
+                .await?,
+            );
+        }
+        Ok(results)
+    }
+
+    pub async fn baseline_on(
+        &self,
+        conn: &libsql::Connection,
+        history: &History,
+        anchor: &BundleHash,
+    ) -> Result<(), execute::Error> {
+        self.with_application(
+            history,
+            anchor,
+            execute::baseline(conn, history, anchor, Binding::Filesystem),
+        )
+        .await
     }
 
     /// The caller must attest the artifact is unshared. The CLI additionally

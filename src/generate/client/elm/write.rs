@@ -32,7 +32,7 @@ pub(super) fn module(context: &typecheck::Context) -> Option<String> {
     }
     // Elm has no empty custom type. Never also lets lists/dicts of a retired-only
     // union be empty and nullable positions be Nothing, without admitting a tag.
-    body.push_str("\n\ntraverseMaybe : (a -> Maybe b) -> Maybe a -> Maybe (Maybe b)\ntraverseMaybe convert value =\n    case value of\n        Nothing ->\n            Just Nothing\n\n        Just inner ->\n            Maybe.map Just (convert inner)\n\n\ntraverseList : (a -> Maybe b) -> List a -> Maybe (List b)\ntraverseList convert =\n    List.foldr (\\value acc -> Maybe.map2 (::) (convert value) acc) (Just [])\n\n\ntraverseDict : (a -> Maybe b) -> Dict String a -> Maybe (Dict String b)\ntraverseDict convert =\n    Dict.foldl (\\key value acc -> Maybe.map2 (Dict.insert key) (convert value) acc) (Just Dict.empty)\n\n\nandMap : Maybe a -> Maybe (a -> b) -> Maybe b\nandMap =\n    Maybe.map2 (|>)\n");
+    body.push_str("\n\ntraverseMaybe : (a -> Maybe b) -> Maybe a -> Maybe (Maybe b)\ntraverseMaybe convert value =\n    case value of\n        Maybe.Nothing ->\n            Maybe.Just Maybe.Nothing\n\n        Maybe.Just inner ->\n            Maybe.map Maybe.Just (convert inner)\n\n\ntraverseList : (a -> Maybe b) -> List a -> Maybe (List b)\ntraverseList convert =\n    List.foldr (\\value acc -> Maybe.map2 (::) (convert value) acc) (Maybe.Just [])\n\n\ntraverseDict : (a -> Maybe b) -> Dict String a -> Maybe (Dict String b)\ntraverseDict convert =\n    Dict.foldl (\\key value acc -> Maybe.map2 (Dict.insert key) (convert value) acc) (Maybe.Just Dict.empty)\n\n\nandMap : Maybe a -> Maybe (a -> b) -> Maybe b\nandMap =\n    Maybe.map2 (|>)\n");
     Some(body)
 }
 
@@ -60,7 +60,7 @@ fn union(
     let mut decoders = String::new();
     let mut conversions = String::new();
     if writable.is_empty() {
-        write!(body, "\n\ntype alias {type_name} =\n    Basics.Never\n\n\nencode{name} : {type_name} -> Encode.Value\nencode{name} =\n    Basics.never\n\n\ndecode{name} : Decode.Decoder {type_name}\ndecode{name} =\n    Decode.fail \"{name} has no writable variants\"\n\n\nfrom{name} : Db.{type_name} -> Maybe {type_name}\nfrom{name} _ =\n    Nothing\n").unwrap();
+        write!(body, "\n\ntype alias {type_name} =\n    Basics.Never\n\n\nencode{name} : {type_name} -> Encode.Value\nencode{name} =\n    Basics.never\n\n\ndecode{name} : Decode.Decoder {type_name}\ndecode{name} =\n    Decode.fail \"{name} has no writable variants\"\n\n\nfrom{name} : Db.{type_name} -> Maybe {type_name}\nfrom{name} _ =\n    Maybe.Nothing\n").unwrap();
         return;
     }
     write!(body, "\n\ntype {type_name}\n").unwrap();
@@ -76,7 +76,11 @@ fn union(
                 "                    {wire_tag} ->\n                        Decode.succeed {tag}\n"
             )
             .unwrap();
-            writeln!(conversions, "        Db.{tag} ->\n            Just {tag}\n").unwrap();
+            writeln!(
+                conversions,
+                "        Db.{tag} ->\n            Maybe.Just {tag}\n"
+            )
+            .unwrap();
             continue;
         };
         let columns: Vec<_> = collect_columns(fields)
@@ -133,7 +137,7 @@ fn union(
         .unwrap();
         writeln!(
             conversions,
-            "        Db.{tag} {payload} ->\n            Just {make}"
+            "        Db.{tag} {payload} ->\n            Maybe.Just {make}"
         )
         .unwrap();
         for (field, original, ty) in &columns {
@@ -154,14 +158,14 @@ fn union(
         conversions.push('\n');
     }
     if writable.len() != variants.len() {
-        conversions.push_str("        _ ->\n            Nothing\n");
+        conversions.push_str("        _ ->\n            Maybe.Nothing\n");
     }
     write!(body, "\n\nencode{name} : {type_name} -> Encode.Value\nencode{name} input =\n    case input of\n{encoders}\n\ndecode{name} : Decode.Decoder {type_name}\ndecode{name} =\n    Decode.field \"_type\" Decode.string\n        |> Decode.andThen\n            (\\tag ->\n                case tag of\n{decoders}                    _ ->\n                        Decode.fail (\"Not a writable variant of {name}: \" ++ tag)\n            )\n\n\nfrom{name} : Db.{type_name} -> Maybe {type_name}\nfrom{name} input =\n    case input of\n{conversions}").unwrap();
 }
 
 pub(super) fn conversion(context: &typecheck::Context, type_: &ColumnType) -> String {
     if !schema_lifecycle::has_retired_variant(context, type_) {
-        return "Just".into();
+        return "Maybe.Just".into();
     }
     match type_ {
         ColumnType::Custom(name) => format!("Db.Write.from{name}"),
@@ -175,6 +179,6 @@ pub(super) fn conversion(context: &typecheck::Context, type_: &ColumnType) -> St
         ColumnType::Dict(inner) => {
             elm_type_apply("Db.Write.traverseDict", conversion(context, inner))
         }
-        _ => "Just".into(),
+        _ => "Maybe.Just".into(),
     }
 }

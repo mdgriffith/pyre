@@ -1065,6 +1065,7 @@ fn parse_tagged(input: Text) -> ParseResult<ast::Definition> {
 }
 
 fn parse_variant(input: Text) -> ParseResult<ast::Variant> {
+    use nom::character::complete::space0;
     let (input, start_pos) = position(input)?;
     let (input, name) = parse_typename(input)?;
     let (input, end_name_pos) = position(input)?;

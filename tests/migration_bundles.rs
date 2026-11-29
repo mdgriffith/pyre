@@ -849,12 +849,136 @@ fn cli_database_catalog_bootstrap_does_not_read_or_create_filesystem_catalog() {
     };
     run(&["db", "init", "app.db", "--migration-catalog", "database"]).success();
     run(&["db", "init", "app.db", "--migration-catalog", "database"]).failure();
-    run(&["migration", "check", "--database", "app.db"]).success();
+    let checked = run(&["migration", "check", "--database", "app.db"]).success();
+    let output = std::str::from_utf8(&checked.get_output().stdout).unwrap();
+    let hash = output
+        .lines()
+        .find(|line| line.starts_with("root  "))
+        .unwrap()
+        .split_whitespace()
+        .nth(1)
+        .unwrap();
+    run(&["migrate", "app.db", "--inspect-bootstrap", hash])
+        .success()
+        .stdout(predicates::str::contains("applied at"));
+    std::fs::File::create(work.join("empty.db")).unwrap();
+    run(&["migrate", "empty.db", "--inspect-bootstrap", hash])
+        .success()
+        .stdout(predicates::str::contains("not applied"));
+    run(&["migrate", "app.db", "--inspect-bootstrap", &"0".repeat(64)])
+        .failure()
+        .stderr(predicates::str::contains("different root"));
     run(&["migrate", "app.db"]).success();
     assert_eq!(
         std::fs::read_to_string(work.join("pyre/migrations")).unwrap(),
         "intentionally not a directory"
     );
+}
+
+#[cfg(all(
+    feature = "database",
+    feature = "filesystem",
+    feature = "serve",
+    feature = "lsp"
+))]
+#[tokio::test]
+async fn rejected_init_does_not_leave_use_evidence() {
+    let directory = tempfile::tempdir().unwrap();
+    let work = directory.path();
+    std::fs::create_dir(work.join("pyre")).unwrap();
+    std::fs::write(work.join("pyre/session.pyre"), "session {}\n").unwrap();
+    std::fs::write(work.join("pyre/schema.pyre"), SCHEMA).unwrap();
+    let run = |args: &[&str]| {
+        assert_cmd::Command::cargo_bin("pyre")
+            .unwrap()
+            .current_dir(work)
+            .args(args)
+            .assert()
+    };
+    run(&["migration", "create", "root"]).success();
+    let occupied = libsql::Builder::new_local(work.join("occupied.db"))
+        .build()
+        .await
+        .unwrap();
+    occupied
+        .connect()
+        .unwrap()
+        .execute_batch("create table unrelated (id integer)")
+        .await
+        .unwrap();
+    run(&["db", "init", "occupied.db"])
+        .failure()
+        .stderr(predicates::str::contains("requires an empty database"));
+    run(&["migration", "unfinalize", "root"]).success();
+    run(&["migration", "finalize", "root"]).success();
+    run(&["db", "init", "app.db"]).success();
+    run(&["db", "init", "occupied.db"]).failure();
+    run(&["migration", "unfinalize", "root"])
+        .failure()
+        .stderr(predicates::str::contains("evidence"));
+}
+
+#[cfg(all(
+    feature = "database",
+    feature = "filesystem",
+    feature = "serve",
+    feature = "lsp"
+))]
+#[test]
+fn cli_drafts_union_payload_rewrites_and_checks_populated_predecessor() {
+    let directory = tempfile::tempdir().unwrap();
+    let work = directory.path();
+    std::fs::create_dir(work.join("pyre")).unwrap();
+    std::fs::write(work.join("pyre/session.pyre"), "session {}\n").unwrap();
+    let schema = "@syncable(false)\ntype Status = Published { score String }\nrecord Note {\n @public\n id Id.Int @id\n status Json<Status>\n}\n";
+    let schema_path = work.join("pyre/schema.pyre");
+    std::fs::write(&schema_path, schema).unwrap();
+    let run = |args: &[&str]| {
+        assert_cmd::Command::cargo_bin("pyre")
+            .unwrap()
+            .current_dir(work)
+            .args(args)
+            .assert()
+    };
+    run(&["migration", "create", "root"]).success();
+    run(&["db", "init", "app.db"]).success();
+    std::fs::write(
+        work.join("fixtures.json"),
+        r#"{"notes":[{"id":1,"status":{"_type":"Published","score":"42"}}]}"#,
+    )
+    .unwrap();
+    run(&["db", "seed", "app.db", "--fixtures", "fixtures.json"]).success();
+    std::fs::write(&schema_path, schema.replace("score String", "score Int")).unwrap();
+    run(&["migration", "create", "rewrite"])
+        .success()
+        .stdout(predicates::str::contains("payload (explicit SQL required)"));
+    let draft = work.join("pyre/migrations/_default/rewrite");
+    assert!(!draft.join("manifest.json").exists());
+    std::fs::create_dir(draft.join("assertions")).unwrap();
+    std::fs::write(
+        draft.join("assertions/score.sql"),
+        "select id from notes where json_type(status, '$.score') != 'integer';",
+    )
+    .unwrap();
+    run(&[
+        "migration",
+        "check",
+        "rewrite",
+        "--fixtures",
+        "fixtures.json",
+    ])
+    .failure();
+    std::fs::write(draft.join("migration.sql"), "update notes set status = jsonb_set(status, '$.score', cast(json_extract(status, '$.score') as integer));").unwrap();
+    run(&[
+        "migration",
+        "check",
+        "rewrite",
+        "--fixtures",
+        "fixtures.json",
+    ])
+    .success();
+    run(&["migration", "finalize", "rewrite"]).success();
+    run(&["migrate", "app.db"]).success();
 }
 
 #[test]

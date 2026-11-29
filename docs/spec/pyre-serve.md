@@ -355,7 +355,7 @@ Runtime errors should avoid leaking secrets, auth tokens, or full session payloa
 
 1. Add `Serve` to the Rust CLI.
 2. Add an internal HTTP server dependency and route layer.
-3. Load `pyre/generated/manifest.json` at startup.
+3. Load `pyre/generated/manifest.json` at startup. Require its generated fingerprint for the target namespace to match the installed schema before listening, and expose only operations whose primary database is that namespace.
 4. Connect to the single configured database.
 5. Load the Pyre schema context from the database.
 6. Implement session extraction for `--dev-session`, unsigned trusted header, and signed trusted header.

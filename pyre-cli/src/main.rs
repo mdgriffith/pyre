@@ -104,6 +104,9 @@ enum Commands {
         /// Resolve an earlier outcome on a fresh write transaction without applying SQL.
         #[arg(long, conflicts_with = "push")]
         inspect: Option<String>,
+        /// Resolve an uncertain database-catalog init using its reported root hash.
+        #[arg(long, conflicts_with_all = ["push", "inspect"])]
+        inspect_bootstrap: Option<pyre::db::bundle::BundleHash>,
     },
 
     /// Author and verify finalized migration bundles.
@@ -480,9 +483,13 @@ async fn run() -> io::Result<()> {
             migration_dir,
             namespace,
             inspect,
+            inspect_bootstrap,
         } => {
             if *push {
                 command::push(&options, database, auth, namespace, *force).await?;
+            } else if let Some(hash) = inspect_bootstrap {
+                command::finalized::inspect_bootstrap(database, auth, namespace.as_deref(), hash)
+                    .await?;
             } else {
                 command::finalized::apply(
                     database,

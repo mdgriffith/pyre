@@ -415,6 +415,51 @@ pub async fn inspect_outcome(
     result.map_err(Error::OutcomeUnknown)
 }
 
+/// On a fresh connection, reconcile a database-catalog bootstrap by the exact
+/// reported root hash. A rolled-back bootstrap leaves no artifact to load.
+pub async fn inspect_database_bootstrap(
+    conn: &Connection,
+    namespace: &str,
+    attempted_root: &BundleHash,
+) -> Result<Inspection, Error> {
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .await
+        .map_err(|e| Error::OutcomeUnknown(message(e)))?;
+    let result = async {
+        validate_connection(&tx).await?;
+        let Some(state) = installed(&tx).await? else {
+            return if first(&tx, NONEMPTY, ()).await?.is_none() {
+                Ok(Inspection::NotApplied)
+            } else {
+                Err("nonempty database has no matching finalized installation".into())
+            };
+        };
+        if state.namespace != namespace || state.binding != Binding::Database {
+            return Err("target has a different namespace or catalog binding".into());
+        }
+        let history = super::database::DatabaseCatalog::new(&tx)
+            .history(namespace)
+            .await
+            .map_err(message)?;
+        validate_installation(&history, Binding::Database, &state)?;
+        let root = history
+            .bundles()
+            .first()
+            .filter(|bundle| bundle.hash() == attempted_root)
+            .ok_or("target catalog has a different root; do not retry")?;
+        receipt(&tx, root)
+            .await?
+            .map(Inspection::Applied)
+            .ok_or_else(|| "matching catalog root has no application receipt; do not retry".into())
+    }
+    .await;
+    tx.rollback()
+        .await
+        .map_err(|e| Error::OutcomeUnknown(message(e)))?;
+    result.map_err(Error::OutcomeUnknown)
+}
+
 async fn validate_connection(conn: &Connection) -> Result<(), String> {
     if first(conn, UNSAFE_CONNECTION, ()).await?.is_some() {
         return Err(

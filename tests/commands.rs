@@ -2252,6 +2252,49 @@ query GetUsers {
 }
 
 #[test]
+fn test_serve_requires_a_manifest_matching_metadata_only_retirement() {
+    let ctx = TestContext::new();
+    let path = ctx.workspace_path.join("pyre/schema.pyre");
+    let source = "type State = Current | Legacy\nrecord Note {\n @public\n id Id.Uuid @id\n state State\n}\n";
+    std::fs::write(&path, source).unwrap();
+    ctx.run_command("migration")
+        .args(["create", "root"])
+        .assert()
+        .success();
+    ctx.run_command("db")
+        .args(["init", "app.db"])
+        .assert()
+        .success();
+    ctx.run_command("generate").assert().success();
+    std::fs::write(&path, source.replace("| Legacy", "| Legacy @retired")).unwrap();
+    ctx.run_command("migration")
+        .args(["create", "retire"])
+        .assert()
+        .success();
+    ctx.run_command("migrate").arg("app.db").assert().success();
+    let port = free_loopback_port().to_string();
+    ctx.run_command("serve")
+        .args(["app.db", "--port", &port])
+        .timeout(Duration::from_secs(5))
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains(
+            "does not match the installed schema",
+        ));
+
+    ctx.run_command("generate").assert().success();
+    let child = StdCommand::new(assert_cmd::cargo::cargo_bin("pyre"))
+        .current_dir(&ctx.workspace_path)
+        .args(["serve", "app.db", "--port", &port])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let _server = ServerGuard { child };
+    wait_for_health(port.parse().unwrap());
+}
+
+#[test]
 fn test_serve_http_authority_without_sse_and_untrusted_connection_id() {
     use base64::Engine;
     use std::io::{BufRead, BufReader};

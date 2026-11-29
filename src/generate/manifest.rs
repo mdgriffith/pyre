@@ -9,6 +9,7 @@ use std::path::Path;
 #[derive(Serialize)]
 struct Manifest {
     version: u32,
+    schema_fingerprints: BTreeMap<String, String>,
     session_schema: BTreeMap<String, FieldSchema>,
     queries: BTreeMap<String, QueryManifest>,
 }
@@ -96,6 +97,24 @@ fn write_manifest(
 ) {
     let manifest = Manifest {
         version: 1,
+        schema_fingerprints: context
+            .database
+            .schemas
+            .iter()
+            .filter_map(|schema| {
+                let (source, identities) = super::to_string::standalone_schema(context, schema);
+                let standalone = crate::db::bundle::load_standalone_schema(
+                    &schema.namespace,
+                    &source,
+                    &identities,
+                )
+                .ok()?;
+                Some((
+                    schema.namespace.clone(),
+                    crate::schema_contract::runtime_fingerprint(&standalone),
+                ))
+            })
+            .collect(),
         session_schema: session_schema(context),
         queries: queries
             .into_iter()

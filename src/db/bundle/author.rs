@@ -257,8 +257,22 @@ pub async fn create_draft(
                             tagged.name, variant.name
                         ));
                     }
-                    ModifiedVariant { name, .. } => {
-                        diagnostics.push(format!("Change union variant {}.{}", tagged.name, name))
+                    ModifiedVariant { name, old, new } => {
+                        let payload = |variant: &ast::Variant| {
+                            ast::collect_columns(variant.fields.as_deref().unwrap_or_default())
+                                .into_iter()
+                                .map(|c| (c.name, (c.type_, c.nullable)))
+                                .collect::<BTreeMap<_, _>>()
+                        };
+                        let manual = old.fields.is_some() != new.fields.is_some()
+                            || payload(&old) != payload(&new);
+                        if manual {
+                            requires_manual_sql = true;
+                            diagnostics.push(format!(
+                                "Change union variant {}.{} payload (explicit SQL required)",
+                                tagged.name, name
+                            ));
+                        }
                     }
                 }
             }

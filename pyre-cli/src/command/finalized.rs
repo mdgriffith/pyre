@@ -82,15 +82,6 @@ fn named<'a>(catalog: &'a NamedHistory, name: &str) -> io::Result<&'a Bundle> {
         .ok_or_else(|| other(format!("no finalized migration named {name}")))
 }
 
-fn note_application(root: &Path, history: &History) -> io::Result<()> {
-    if history.bundles().is_empty() {
-        return Ok(());
-    }
-    FilesystemCatalog::new(root)
-        .note_application(history)
-        .map_err(other)
-}
-
 pub async fn initialize(
     options: &Options<'_>,
     database: &str,
@@ -105,23 +96,49 @@ pub async fn initialize(
         let conn = connect(database, auth, true).await?;
         author::bootstrap_database_catalog(&conn, namespace, source, identities)
             .await
-            .map_err(other)?;
+            .map_err(|e| match e {
+                execute::Error::OutcomeUnknown(_) => other(format!("{e}; run `pyre migrate <database> --inspect-bootstrap <reported-root-hash> --namespace {namespace}`")),
+                _ => other(e),
+            })?;
         return Ok(());
     }
-    let history = FilesystemCatalog::new(root)
-        .read_history(namespace)
-        .map_err(other)?;
+    let catalog = FilesystemCatalog::new(root);
+    let history = catalog.read_history(namespace).map_err(other)?;
     if history.bundles().is_empty() {
         return Err(other(
             "preserved initialization requires finalized history; run pyre migration create",
         ));
     }
     let conn = connect(database, auth, true).await?;
-    note_application(root, &history)?;
-    execute::initialize(&conn, &history, binding)
+    catalog
+        .apply_to(&conn, &history, true)
         .await
         .map_err(other)?;
     Ok(())
+}
+
+pub async fn inspect_bootstrap(
+    database: &str,
+    auth: &Option<String>,
+    namespace: Option<&str>,
+    hash: &BundleHash,
+) -> io::Result<()> {
+    let conn = connect(database, auth, false).await?;
+    print_inspection(
+        execute::inspect_database_bootstrap(&conn, namespace.unwrap_or(DEFAULT_SCHEMANAME), hash)
+            .await
+            .map_err(other)?,
+    );
+    Ok(())
+}
+
+fn print_inspection(outcome: execute::Inspection) {
+    match outcome {
+        execute::Inspection::Applied(receipt) => println!("applied at {}", receipt.applied_at),
+        execute::Inspection::NotApplied => {
+            println!("not applied; target remains at the expected predecessor")
+        }
+    }
 }
 
 pub async fn apply(
@@ -150,26 +167,25 @@ pub async fn apply(
         };
         let catalog = load(&conn, root, namespace, binding).await?;
         let bundle = named(&catalog, name)?;
-        match execute::inspect_outcome(&conn, bundle, binding)
-            .await
-            .map_err(other)?
-        {
-            execute::Inspection::Applied(receipt) => println!("applied at {}", receipt.applied_at),
-            execute::Inspection::NotApplied => {
-                println!("not applied; target remains at the expected predecessor")
-            }
-        }
+        print_inspection(
+            execute::inspect_outcome(&conn, bundle, binding)
+                .await
+                .map_err(other)?,
+        );
         return Ok(());
     }
     let installed = installed
         .ok_or_else(|| other("no finalized history; use pyre db init or pyre db baseline"))?;
     let catalog = load(&conn, root, &installed.namespace, installed.binding).await?;
-    if installed.binding == Binding::Filesystem {
-        note_application(root, &catalog.0)?;
+    let outcomes = match installed.binding {
+        Binding::Filesystem => {
+            FilesystemCatalog::new(root)
+                .apply_to(&conn, &catalog.0, false)
+                .await
+        }
+        Binding::Database => execute::apply_history(&conn, &catalog.0, installed.binding).await,
     }
-    let outcomes = execute::apply_history(&conn, &catalog.0, installed.binding)
-        .await
-        .map_err(other)?;
+    .map_err(other)?;
     let applied = outcomes
         .iter()
         .filter(|outcome| matches!(outcome, execute::Application::Applied(_)))
@@ -190,12 +206,15 @@ pub async fn baseline(
     let conn = connect(database, auth, false).await?;
     let catalog = load(&conn, root, namespace, binding).await?;
     let bundle = named(&catalog, at)?;
-    if binding == Binding::Filesystem {
-        note_application(root, &catalog.0)?;
+    match binding {
+        Binding::Filesystem => {
+            FilesystemCatalog::new(root)
+                .baseline_on(&conn, &catalog.0, bundle.hash())
+                .await
+        }
+        Binding::Database => execute::baseline(&conn, &catalog.0, bundle.hash(), binding).await,
     }
-    execute::baseline(&conn, &catalog.0, bundle.hash(), binding)
-        .await
-        .map_err(other)?;
+    .map_err(other)?;
     println!("Recorded baseline {}", bundle.hash());
     Ok(())
 }

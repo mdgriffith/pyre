@@ -983,6 +983,7 @@ fn dynamic_manifest(
     }
 
     Ok(Manifest {
+        schema_fingerprints: Default::default(),
         version: 1,
         session_schema: session_schema(context),
         queries,

@@ -174,7 +174,7 @@ pub async fn serve<'a>(_: &'a Options<'a>, options: ServeOptions<'a>) -> io::Res
         .map_err(|error| io::Error::other(error.with_database(options.database)))?;
     tx.rollback().await.map_err(io::Error::other)?;
     let manifest_path = PathBuf::from(options.generated).join("manifest.json");
-    let manifest = Manifest::load(&manifest_path).map_err(|error| {
+    let mut manifest = Manifest::load(&manifest_path).map_err(|error| {
         io::Error::new(
             io::ErrorKind::Other,
             format!(
@@ -184,6 +184,20 @@ pub async fn serve<'a>(_: &'a Options<'a>, options: ServeOptions<'a>) -> io::Res
             ),
         )
     })?;
+    let namespace = &loaded_schema.schema().map_err(io::Error::other)?.namespace;
+    let fingerprint = pyre::schema_contract::runtime_fingerprint(
+        loaded_schema.context().map_err(io::Error::other)?,
+    );
+    if manifest.schema_fingerprints.get(namespace) != Some(&fingerprint) {
+        return Err(io::Error::other(format!(
+            "generated manifest {} does not match the installed schema for {namespace}; run `pyre generate` from the matching schema before serving",
+            manifest_path.display()
+        )));
+    }
+    // A project-wide manifest may also contain SQL for other databases.
+    manifest
+        .queries
+        .retain(|_, query| &query.primary_db == namespace);
     if db::is_remote(options.database)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error.format_error()))?
     {
@@ -640,6 +654,7 @@ mod tests {
 
     fn manifest_with_session() -> Manifest {
         Manifest {
+            schema_fingerprints: Default::default(),
             version: 1,
             session_schema: HashMap::from([(
                 "userId".to_string(),

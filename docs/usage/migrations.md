@@ -41,6 +41,8 @@ Stop serving the target and drain in-flight work before running `pyre migrate`. 
 
 If the commit outcome is unknown, keep the database out of service. On a fresh connection, `pyre migrate app.db --inspect NAME` confirms application by receipt or identifies that the target is still at the expected predecessor. Resolve divergence or failed inspection before retrying.
 
+For an uncertain `db init --migration-catalog database`, use `pyre migrate app.db --inspect-bootstrap HASH` with the exact root hash from the error and the same `--namespace`, if supplied. This checks the committed receipt or confirms that the target is still empty under a write lock, even when the attempted catalog was rolled back. It does not read the working schema or the filesystem migration catalog.
+
 Migration SQL supports transactional table/index DDL and `INSERT`, `UPDATE`, and `DELETE`. It rejects transaction control, `PRAGMA` (including foreign-key toggles in rebuild scripts), writes outside the main database, and references to reserved storage. V1 write migrations do not support targets with triggers or virtual tables.
 
 ## Adopt, audit, or use a disposable database
