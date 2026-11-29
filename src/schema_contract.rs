@@ -70,6 +70,19 @@ pub fn transition(
     let previous = Projection::new(previous);
     let target = Projection::new(target);
     check_tombstones(&previous, &target)?;
+    if let Some(name) = previous
+        .records
+        .keys()
+        .find(|name| target.unions.contains_key(*name))
+        .or_else(|| {
+            previous
+                .unions
+                .keys()
+                .find(|name| target.records.contains_key(*name))
+        })
+    {
+        return Err(TransitionError::RepurposedName(name.clone()));
+    }
     let change = classify(&previous, &target);
     let to = match change {
         ApiChange::Unchanged => from,
@@ -99,6 +112,7 @@ pub fn transition(
 pub enum TransitionError {
     VersionOverflow,
     Tombstone(String),
+    RepurposedName(String),
 }
 
 impl fmt::Display for TransitionError {
@@ -108,6 +122,10 @@ impl fmt::Display for TransitionError {
             Self::Tombstone(name) => write!(
                 f,
                 "cannot remove, reactivate, or repurpose the retired declaration {name}"
+            ),
+            Self::RepurposedName(name) => write!(
+                f,
+                "published name {name} is permanently reserved and cannot change declaration kind"
             ),
         }
     }

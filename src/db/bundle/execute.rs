@@ -188,6 +188,8 @@ pub async fn inspect_history(
 }
 
 /// Apply all bundles in a verified catalog. Each step commits independently.
+/// For on-disk catalogs, use `FilesystemCatalog::apply_to` to also record
+/// local-use evidence for `migration unfinalize`.
 pub async fn apply_history(
     conn: &Connection,
     history: &History,
@@ -207,6 +209,8 @@ pub async fn apply_history(
 
 /// Start preserved history on an empty target. The first commit establishes the
 /// policy and catalog binding; a later failure leaves the committed prefix.
+/// For on-disk catalogs, use `FilesystemCatalog::apply_to` to also record
+/// local-use evidence for `migration unfinalize`.
 pub async fn initialize(
     conn: &Connection,
     history: &History,

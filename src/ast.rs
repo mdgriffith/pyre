@@ -32,15 +32,30 @@ impl Lifecycle {
 }
 
 impl Database {
-    /// Lower record shorthand and implicit fields before validation and generation.
+    /// Lower schema shorthand and implicit fields before validation and generation.
     /// Keep the source AST separate so formatting preserves the user's directives.
     pub fn expanded(&self) -> Self {
         let mut database = self.clone();
         for schema in &mut database.schemas {
             for file in &mut schema.files {
                 for definition in &mut file.definitions {
-                    if let Definition::Record { fields, .. } = definition {
-                        expand_record_fields(fields);
+                    match definition {
+                        Definition::Record { fields, .. } => expand_record_fields(fields),
+                        Definition::Tagged { variants, .. } => {
+                            for variant in variants {
+                                if variant.fields.as_ref().is_some_and(|fields| {
+                                    fields.iter().all(|field| {
+                                        matches!(
+                                            field,
+                                            Field::ColumnComment { .. } | Field::ColumnLines { .. }
+                                        )
+                                    })
+                                }) {
+                                    variant.fields = None;
+                                }
+                            }
+                        }
+                        _ => {}
                     }
                 }
             }

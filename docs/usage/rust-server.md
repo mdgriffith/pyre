@@ -33,7 +33,19 @@ generated_databases::main::ensure_database(&main_conn).await?;
 generated_databases::campaign::ensure_database(&campaign_conn).await?;
 ```
 
-For a preserved database, the helper requires the installed finalized schema to match and returns `UpToDate`. Provision preserved targets with `pyre db init` or `pyre::db::bundle::execute::initialize`, and apply finalized bundles before starting the server. For a development database, `pyre db init --disposable` or `pyre::db::lifecycle::init_disposable` explicitly installs the working schema. Startup can update disposable databases that are not bound to finalized history.
+For a preserved database, the helper requires the installed finalized schema to match and returns `UpToDate`. With a filesystem catalog, provision with `pyre db init` or use the Rust catalog methods:
+
+```rust
+use pyre::db::bundle::filesystem::FilesystemCatalog;
+
+let catalog = FilesystemCatalog::new("pyre/migrations");
+let history = catalog.read_history("Main")?;
+catalog.apply_to(&main_conn, &history, true).await?; // empty target only
+```
+
+For later deployments, reload the history and pass `false` to apply pending migrations before restarting the server. These catalog methods record local-use evidence for `migration unfinalize`. For a database-backed catalog, use `pyre::db::bundle::execute::initialize` and `apply_history` with `Binding::Database`.
+
+For a development database, `pyre db init --disposable` or `pyre::db::lifecycle::init_disposable` explicitly installs the working schema. Startup can update disposable databases that are not bound to finalized history.
 
 Load the generated manifest:
 

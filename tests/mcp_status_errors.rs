@@ -14,6 +14,15 @@ fn workspace() -> TempDir {
     dir
 }
 
+fn run_cli(dir: &TempDir, args: &[&str]) {
+    assert_cmd::Command::cargo_bin("pyre")
+        .unwrap()
+        .current_dir(dir.path())
+        .args(args)
+        .assert()
+        .success();
+}
+
 fn call(dir: &TempDir, name: &str, arguments: Value) -> Value {
     let mut child = Command::new(assert_cmd::cargo::cargo_bin("pyre"))
         .arg("mcp")
@@ -73,6 +82,7 @@ fn status(dir: &TempDir) -> Value {
 #[test]
 fn missing_migration_directory_is_allowed() {
     let dir = workspace();
+    run_cli(&dir, &["db", "init", "test.db", "--disposable"]);
     let result = status(&dir);
     assert_eq!(result["ok"], true);
     assert_eq!(result["pendingMigrations"], json!([]));
@@ -82,6 +92,7 @@ fn missing_migration_directory_is_allowed() {
 #[test]
 fn destructive_push_exposes_force_through_mcp() {
     let dir = workspace();
+    run_cli(&dir, &["db", "init", "test.db", "--disposable"]);
     let run = |arguments| {
         let response = call(&dir, "pyre_migrate", arguments);
         serde_json::from_str::<Value>(response["result"]["content"][0]["text"].as_str().unwrap())
@@ -103,6 +114,7 @@ fn destructive_push_exposes_force_through_mcp() {
 #[test]
 fn migration_directory_errors_include_operation_and_path() {
     let dir = workspace();
+    run_cli(&dir, &["db", "init", "test.db", "--disposable"]);
     std::fs::write(dir.path().join("pyre/migrations"), "not a directory").unwrap();
     let response = call(&dir, "pyre_db_status", json!({"database": "test.db"}));
     let error = response["error"]["message"].as_str().unwrap();
@@ -143,7 +155,7 @@ async fn invalid_stored_schema_returns_unknown_with_stored_source_diagnostics() 
         .unwrap();
         for pending in [false, true] {
             if pending {
-                std::fs::create_dir_all(dir.path().join("pyre/migrations/pending")).unwrap();
+                run_cli(&dir, &["migration", "create", "pending"]);
             }
             let result = status(&dir);
             assert_eq!(result["ok"], true);
@@ -152,7 +164,7 @@ async fn invalid_stored_schema_returns_unknown_with_stored_source_diagnostics() 
             assert_eq!(result["schema"]["checked"], false);
             assert!(result["schema"].get("diff").is_none());
             assert!(result["schema"].get("upToDate").is_none());
-            assert_eq!(result["appliedMigrations"], json!(["initial"]));
+            assert_eq!(result["appliedMigrations"], json!([]));
             assert_eq!(
                 result["pendingMigrations"],
                 if pending {
@@ -177,8 +189,9 @@ fn migration_directory_permission_errors_are_not_ignored() {
     use std::os::unix::fs::PermissionsExt;
 
     let dir = workspace();
-    let path = dir.path().join("pyre/migrations");
-    std::fs::create_dir(&path).unwrap();
+    run_cli(&dir, &["db", "init", "test.db", "--disposable"]);
+    let path = dir.path().join("pyre/migrations/_default");
+    std::fs::create_dir_all(&path).unwrap();
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o300)).unwrap();
     // Privileged users can bypass directory permissions.
     if std::fs::read_dir(&path).is_ok() {

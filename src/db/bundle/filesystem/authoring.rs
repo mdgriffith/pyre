@@ -237,6 +237,9 @@ impl FilesystemCatalog {
         result
     }
 
+    /// Initialize an empty target when `initialize` is true, or apply pending
+    /// history to an existing target otherwise. Records local-use evidence so
+    /// another process cannot unfinalize a bundle that may have been applied.
     pub async fn apply_to(
         &self,
         conn: &libsql::Connection,

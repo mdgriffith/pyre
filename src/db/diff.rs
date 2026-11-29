@@ -42,6 +42,24 @@ pub fn diff(
     schema: &crate::ast::Schema,
     introspection: &crate::db::introspect::Introspection,
 ) -> Diff {
+    diff_with_relationships(context, schema, introspection, true)
+}
+
+#[cfg(all(feature = "database", feature = "json"))]
+pub(crate) fn physical_diff(
+    context: &crate::typecheck::Context,
+    schema: &crate::ast::Schema,
+    introspection: &crate::db::introspect::Introspection,
+) -> Diff {
+    diff_with_relationships(context, schema, introspection, false)
+}
+
+fn diff_with_relationships(
+    context: &crate::typecheck::Context,
+    schema: &crate::ast::Schema,
+    introspection: &crate::db::introspect::Introspection,
+    compare_relationships: bool,
+) -> Diff {
     let mut added = Vec::new();
     let mut removed = Vec::new();
     let mut modified_records = Vec::new();
@@ -99,6 +117,7 @@ pub fn diff(
                     intro_table,
                     schema_fields,
                     introspection,
+                    compare_relationships,
                 ) {
                     modified_records.push(record_diff);
                 }
@@ -711,6 +730,7 @@ fn compare_record(
     intro_table: &crate::db::introspect::Table,
     schema_fields: &Vec<crate::ast::Field>,
     introspection: &crate::db::introspect::Introspection,
+    compare_relationships: bool,
 ) -> Option<DetailedRecordDiff> {
     let mut changes = Vec::new();
 
@@ -853,7 +873,7 @@ fn compare_record(
         })
         .collect();
 
-    if schema_link_signatures != intro_link_signatures {
+    if compare_relationships && schema_link_signatures != intro_link_signatures {
         // Relationships have changed - mark as modified if there are no other changes
         // or add to existing changes
         if changes.is_empty() {

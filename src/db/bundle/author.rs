@@ -279,7 +279,7 @@ pub async fn create_draft(
         }
     }
     let previous = uninitialized_introspection(&predecessor).await?;
-    let mut changes = diff::diff(&target, target_schema, &previous);
+    let mut changes = diff::physical_diff(&target, target_schema, &previous);
     let mut retirement_sql = Vec::new();
     for (table, mut columns) in retirements {
         columns.sort();

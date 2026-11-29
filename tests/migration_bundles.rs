@@ -106,6 +106,48 @@ fn removed_published_names_cannot_be_reused_after_an_intervening_bundle() {
 }
 
 #[test]
+fn published_names_cannot_switch_between_record_and_union() {
+    let union = "@syncable(false)\ntype Note = Draft\n";
+    for (before, after) in [(SCHEMA, union), (union, SCHEMA)] {
+        let (root, _) = lifecycle_bundle(None, before).unwrap();
+        let error = lifecycle_bundle(Some(&root), after).unwrap_err();
+        assert!(matches!(
+            error,
+            BundleError::Transition(pyre::schema_contract::TransitionError::RepurposedName(name))
+                if name == "Note"
+        ));
+    }
+}
+
+#[test]
+fn empty_variant_payloads_keep_the_same_generated_contract() {
+    let source = "@syncable(false)\ntype Status = Open | Closed\nrecord Note {\n @public\n id Id.Int @id\n status Status\n}\n";
+    let (root, _) = lifecycle_bundle(None, source).unwrap();
+    let generate_manifest = |bundle: &Bundle| {
+        let context = bundle.load_target_schema().unwrap();
+        let mut queries =
+            pyre::parser::parse_query("queries.pyre", "query ReadNotes { note { status } }")
+                .unwrap();
+        pyre::generated_queries::append_generated_crud_queries(&mut queries, &context);
+        let info = pyre::typecheck::check_queries(&queries, &context).unwrap();
+        let mut files = Vec::new();
+        pyre::generate::manifest::generate_queries(&context, &queries, &info, &mut files);
+        serde_json::from_str::<Value>(&files[0].contents).unwrap()
+    };
+    let expected = generate_manifest(&root);
+    for payload in ["{}", "{\n // comment\n }"] {
+        let revised = source.replace("Closed", &format!("Closed {payload}"));
+        let (next, transition) = lifecycle_bundle(Some(&root), &revised).unwrap();
+        assert_eq!(transition.change, ApiChange::Unchanged);
+        assert_eq!(
+            root.runtime_fingerprint().unwrap(),
+            next.runtime_fingerprint().unwrap()
+        );
+        assert_eq!(generate_manifest(&next), expected);
+    }
+}
+
+#[test]
 fn lifecycle_annotations_round_trip_and_invalid_annotations_are_rejected() {
     let source = "@syncable(false)\ntype Status = Open | Closed { label String } @retired\n\n@deprecated\nrecord Note {\n @public\n id Id.Int @id\n label String @retired\n status Status\n}\n";
     let compile = |s: &str| pyre::db::bundle::load_standalone_schema("App", s, &[]);
@@ -309,6 +351,30 @@ mod execution {
         let (bundle, _) = generated.draft.candidate(&empty).unwrap();
         author::check(&empty, Some(&bundle), None).await.unwrap();
         History::new("App", [bundle]).unwrap()
+    }
+
+    #[tokio::test]
+    async fn adding_or_keeping_read_links_does_not_generate_physical_sql() {
+        let original = "@syncable(false)\nrecord Parent {\n @public\n id Id.Int @id\n}\nrecord Child {\n @public\n id Id.Int @id\n parentId Parent.id\n}\n";
+        let with_link = original.replace(
+            "record Parent {",
+            "record Parent {\n children @link(Child.parentId)",
+        );
+        let mut history = root(original).await;
+        for source in [
+            &with_link,
+            &with_link.replace("record Parent", "@deprecated\nrecord Parent"),
+        ] {
+            let draft = author::create_draft(&history, source.to_string(), vec![], None)
+                .await
+                .unwrap();
+            assert!(!draft.requires_manual_sql);
+            let (bundle, _) = draft.draft.candidate(&history).unwrap();
+            assert!(sql::plan(&bundle).unwrap().statements.is_empty());
+            author::check(&history, Some(&bundle), None).await.unwrap();
+            history =
+                History::new("App", history.bundles().iter().cloned().chain([bundle])).unwrap();
+        }
     }
 
     #[tokio::test]
@@ -1261,6 +1327,36 @@ mod filesystem {
             fs::write(file, contents).unwrap();
         }
         fs::write(path.join(MANIFEST_PATH), bundle.manifest_json()).unwrap();
+    }
+
+    #[cfg(feature = "database")]
+    #[tokio::test]
+    async fn library_filesystem_apply_keeps_used_heads_finalized() {
+        use pyre::db::bundle::author;
+
+        let directory = tempfile::tempdir().unwrap();
+        let catalog = FilesystemCatalog::new(directory.path());
+        let db = libsql::Builder::new_local(":memory:")
+            .build()
+            .await
+            .unwrap();
+        let conn = db.connect().unwrap();
+        for (name, initialize) in [("root", true), ("next", false)] {
+            let history = catalog.read_history("App").unwrap();
+            let mut draft = author::create_draft(&history, SCHEMA.into(), vec![], None)
+                .await
+                .unwrap()
+                .draft;
+            if !initialize {
+                draft.sql.push_str("insert into notes default values;");
+            }
+            catalog.write_draft(name, &draft).unwrap();
+            catalog.finalize("App", name, None).await.unwrap();
+            let history = catalog.read_history("App").unwrap();
+            catalog.apply_to(&conn, &history, initialize).await.unwrap();
+            let error = catalog.unfinalize("App", name, |_| false).unwrap_err();
+            assert!(error.to_string().contains("local-use"), "{error}");
+        }
     }
 
     #[test]

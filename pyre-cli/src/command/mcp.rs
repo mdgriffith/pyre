@@ -596,7 +596,12 @@ async fn db_status(options: &Options<'_>, arguments: &JsonValue) -> Result<JsonV
         binding.unwrap_or(pyre::db::bundle::execute::Binding::Filesystem),
     )
     .await
-    .map_err(|e| e.to_string())?;
+    .map_err(|e| match binding {
+        Some(pyre::db::bundle::execute::Binding::Database) => {
+            format!("Failed to read the database migration catalog: {e}")
+        }
+        _ => format!("Failed to read migrations in {migration_dir}: {e}"),
+    })?;
     let progress =
         pyre::db::bundle::execute::inspect_history(&tx, &history, installed.as_ref()).await?;
     tx.rollback().await.map_err(|e| e.to_string())?;
