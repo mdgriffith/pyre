@@ -1,6 +1,6 @@
 {
   "name": "@pyre/server",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "description": "Server runtime for executing generated Pyre queries",
   "license": "MIT",
   "type": "module",
@@ -55,8 +55,8 @@
     }
   },
   "dependencies": {
-    "@pyre/client": "0.3.2",
-    "@pyre/core": "0.3.2",
+    "@pyre/client": "0.4.0",
+    "@pyre/core": "0.4.0",
     "@libsql/client": "^0.14.0"
   },
   "peerDependencies": {
