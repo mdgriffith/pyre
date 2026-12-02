@@ -17,6 +17,8 @@ pub fn is_empty(diff: &Diff) -> bool {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct DetailedRecordDiff {
     pub name: String,
+    /// Physical changes only. An empty list marks a relationship-only metadata
+    /// change: the record is modified, but SQL generation has nothing to apply.
     pub changes: Vec<RecordChange>,
 }
 
@@ -45,7 +47,6 @@ pub fn diff(
     diff_with_relationships(context, schema, introspection, true)
 }
 
-#[cfg(all(feature = "database", feature = "json"))]
 pub(crate) fn physical_diff(
     context: &crate::typecheck::Context,
     schema: &crate::ast::Schema,
@@ -856,6 +857,7 @@ fn compare_record(
             (
                 link.link_name.clone(),
                 link.local_ids.clone(),
+                link.foreign.schema.clone(),
                 link.foreign.table.clone(),
                 link.foreign.fields.clone(),
             )
@@ -867,33 +869,16 @@ fn compare_record(
             (
                 link.link_name.clone(),
                 link.local_ids.clone(),
+                link.foreign.schema.clone(),
                 link.foreign.table.clone(),
                 link.foreign.fields.clone(),
             )
         })
         .collect();
 
-    if compare_relationships && schema_link_signatures != intro_link_signatures {
-        // Relationships have changed - mark as modified if there are no other changes
-        // or add to existing changes
-        if changes.is_empty() {
-            // Add a dummy change to mark the record as modified
-            // We'll use a special change type for relationship changes
-            changes.push(RecordChange::AddedField(
-                crate::db::introspect::ColumnInfo {
-                    cid: 0,
-                    name: "__relationship_change__".to_string(),
-                    column_type: "TEXT".to_string(),
-                    notnull: false,
-                    default_value: None,
-                    pk: false,
-                    indexed: false,
-                },
-            ));
-        }
-    }
-
-    if changes.is_empty() {
+    let relationships_changed =
+        compare_relationships && schema_link_signatures != intro_link_signatures;
+    if changes.is_empty() && !relationships_changed {
         None
     } else {
         Some(DetailedRecordDiff {

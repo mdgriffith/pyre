@@ -37,6 +37,61 @@ fn migrate(root: &Path, mode: &str) {
 }
 
 #[tokio::test]
+async fn cli_push_relationship_only_updates_preserve_structure_and_records() {
+    let initial = "@syncable(false)\nrecord Parent {\n @public\n id Id.Int @id\n}\nrecord Child {\n @public\n id Id.Int @id\n parentId Parent.id\n}\n";
+    let linked = initial.replace(
+        "record Parent {",
+        "record Parent {\n children @link(Child.parentId)",
+    );
+    for (old, current) in [(initial, linked.as_str()), (linked.as_str(), initial)] {
+        let root = tempfile::tempdir().unwrap();
+        let db = libsql::Builder::new_local(root.path().join("app.db"))
+            .build()
+            .await
+            .unwrap();
+        let conn = db.connect().unwrap();
+        init_disposable(&conn, "App", old, &[]).await.unwrap();
+        conn.execute_batch("insert into parents (id) values (1); insert into children (id, parentId) values (2, 1);")
+            .await.unwrap();
+        let before: String = conn.query(
+            "select json_group_array(sql) from (select sql from sqlite_schema where name in ('parents', 'children') order by name)", (),
+        ).await.unwrap().next().await.unwrap().unwrap().get(0).unwrap();
+        project(
+            root.path(),
+            current,
+            "record User {\n @public\n id Id.Uuid @id\n}\n",
+            None,
+        );
+        migrate(root.path(), "push");
+        let after: String = conn.query(
+            "select json_group_array(sql) from (select sql from sqlite_schema where name in ('parents', 'children') order by name)", (),
+        ).await.unwrap().next().await.unwrap().unwrap().get(0).unwrap();
+        assert_eq!(before, after);
+        let row = conn
+            .query(
+                "select p.id, c.id from parents p join children c on c.parentId = p.id",
+                (),
+            )
+            .await
+            .unwrap()
+            .next()
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.get::<i64>(0).unwrap(), 1);
+        assert_eq!(row.get::<i64>(1).unwrap(), 2);
+        let loaded = schema::load_schema_from_database(&conn).await.unwrap();
+        let context = pyre::db::bundle::load_standalone_schema("App", current, &[]).unwrap();
+        let diff = pyre::db::diff::diff(
+            &context,
+            &context.database.schemas[0],
+            loaded.introspection(),
+        );
+        assert!(pyre::db::diff::is_empty(&diff), "{diff:?}");
+    }
+}
+
+#[tokio::test]
 async fn timestamp_representations_are_equivalent_across_migration_modes() {
     let explicit = "    createdAt DateTime @createdAt\n    updatedAt DateTime @updatedAt\n";
     let shorthand = "    @timestamps\n";

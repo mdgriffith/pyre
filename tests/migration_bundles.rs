@@ -361,6 +361,16 @@ mod execution {
             "record Parent {\n children @link(Child.parentId)",
         );
         let mut history = root(original).await;
+        let db = libsql::Builder::new_local(":memory:")
+            .build()
+            .await
+            .unwrap();
+        let conn = db.connect().unwrap();
+        execute::initialize(&conn, &history, Binding::Filesystem)
+            .await
+            .unwrap();
+        conn.execute_batch("insert into parents (id) values (1); insert into children (id, parentId) values (2, 1);")
+            .await.unwrap();
         for source in [
             &with_link,
             &with_link.replace("record Parent", "@deprecated\nrecord Parent"),
@@ -372,8 +382,35 @@ mod execution {
             let (bundle, _) = draft.draft.candidate(&history).unwrap();
             assert!(sql::plan(&bundle).unwrap().statements.is_empty());
             author::check(&history, Some(&bundle), None).await.unwrap();
+            // Metadata-only does not mean an unchanged runtime contract.
+            assert!(pyre::server::schema::ensure_database(&conn, "App", source)
+                .await
+                .is_err());
+            let previous = history.head().unwrap().schema_source().to_string();
             history =
                 History::new("App", history.bundles().iter().cloned().chain([bundle])).unwrap();
+            execute::apply_history(&conn, &history, Binding::Filesystem)
+                .await
+                .unwrap();
+            assert_eq!(
+                pyre::server::schema::ensure_database(&conn, "App", source)
+                    .await
+                    .unwrap(),
+                pyre::server::schema::EnsureDatabaseOutcome::UpToDate
+            );
+            assert!(
+                pyre::server::schema::ensure_database(&conn, "App", &previous)
+                    .await
+                    .is_err()
+            );
+            assert_eq!(
+                scalar(
+                    &conn,
+                    "select cast(parentId as text) from children where id = 2"
+                )
+                .await,
+                "1"
+            );
         }
     }
 

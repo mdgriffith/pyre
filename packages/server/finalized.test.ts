@@ -114,6 +114,80 @@ test("database catalog binding is established with the root and has no filesyste
 });
 
 const remoteUrl = process.env.PYRE_TEST_MIGRATION_SQLD_URL;
+const relationshipBase = `@syncable(false)
+record Document {
+    @public
+    id Id.Int @id
+    title String
+    // relationship
+}
+record Attachment {
+    @public
+    id Id.Int @id
+    documentId Document.id
+    alternateDocumentId Document.id?
+}
+`;
+const relationshipSource = (link: string, extra = "") => relationshipBase
+    .replace("// relationship", link)
+    .replace("    title String", `    title String\n${extra}`);
+const originalLink = "attachments @link(Attachment.documentId)";
+for (const [name, oldLink, newLink, extra] of [
+    ["add", "", originalLink, ""],
+    ["remove", originalLink, "", ""],
+    ["rename", originalLink, "documentAttachments @link(Attachment.documentId)", ""],
+    ["retarget", originalLink, "attachments @link(Attachment.alternateDocumentId)", ""],
+    ["mixed", "", originalLink, "    summary String?"],
+]) {
+    test(`real WASM disposable relationship ${name} persists metadata without synthetic columns`, async () => {
+        const { db, connect, close } = target();
+        const current = relationshipSource(newLink, extra);
+        try {
+            await initDisposableDatabase(db, "Campaign", relationshipSource(oldLink));
+            await db.execute("insert into documents (id, title) values (1, 'authored')");
+            await db.execute("insert into attachments (id, documentId, alternateDocumentId) values (7, 1, 1)");
+            const before = (await db.execute("select sql from sqlite_schema where name = 'documents'")).rows[0].sql;
+            expect(await ensureDatabase(db, "Campaign", current)).toBe("migrated");
+            const after = (await db.execute("select sql from sqlite_schema where name = 'documents'")).rows[0].sql;
+            expect(String(after)).not.toContain("__relationship_change__");
+            if (!extra) expect(after).toBe(before);
+            else expect((await db.execute("select summary from documents")).rows[0].summary).toBeNull();
+            expect((await db.execute("select title from documents where id = 1")).rows[0].title).toBe("authored");
+            expect((await db.execute("select id, documentId, alternateDocumentId from attachments")).rows[0])
+                .toMatchObject({ id: 7, documentId: 1, alternateDocumentId: 1 });
+            expect((await db.execute("select schema from _pyre_migrations order by id desc limit 1")).rows[0].schema)
+                .toBe(current);
+            const reopened = connect();
+            try {
+                expect(await ensureDatabase(reopened, "Campaign", current)).toBe("up-to-date");
+                expect((await reopened.execute("select count(*) as count from _pyre_migrations")).rows[0].count).toBe(2);
+            } finally { reopened.close(); }
+        } finally { close(); }
+    });
+}
+
+for (const extra of ["", "    summary String?"]) {
+    test(`real WASM relationship metadata failure rolls back ${extra ? "mixed" : "metadata-only"} update`, async () => {
+        const { db, close } = target();
+        const initial = relationshipSource("");
+        const current = relationshipSource(originalLink, extra);
+        try {
+            await initDisposableDatabase(db, "Campaign", initial);
+            await db.execute("insert into documents (id, title) values (1, 'keep me')");
+            const before = (await db.execute("select sql from sqlite_schema where name = 'documents'")).rows[0].sql;
+            await db.execute("create trigger fail_schema_update before insert on _pyre_migrations begin select raise(abort, 'injected metadata failure'); end");
+            await expect(ensureDatabase(db, "Campaign", current)).rejects.toThrow("injected metadata failure");
+            expect((await db.execute("select sql from sqlite_schema where name = 'documents'")).rows[0].sql).toBe(before);
+            expect((await db.execute("select schema from _pyre_migrations order by id desc limit 1")).rows[0].schema).toBe(initial);
+            expect((await db.execute("select count(*) as count from _pyre_migrations")).rows[0].count).toBe(1);
+            await db.execute("drop trigger fail_schema_update");
+            expect(await ensureDatabase(db, "Campaign", current)).toBe("migrated");
+            expect(await ensureDatabase(db, "Campaign", current)).toBe("up-to-date");
+            expect((await db.execute("select title from documents")).rows[0].title).toBe("keep me");
+        } finally { close(); }
+    });
+}
+
 for (const remote of [false, true]) {
     test.skipIf(remote && !remoteUrl)(`retirement preserves values and history on ${remote ? "remote libSQL" : "local TypeScript"}`, async () => {
         const local = target();

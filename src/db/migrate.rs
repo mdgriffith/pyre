@@ -232,7 +232,9 @@ pub fn migrate_dynamic_with_external_identities(
     }
 
     // Generate the SQL from the diff
-    let db_diff = db_diff::diff(&new_context, &new_schema_clone, &introspection);
+    // Relationships belong to the recorded schema, not the physical layout.
+    // mark_success persists the current schema even when no DDL is needed.
+    let db_diff = db_diff::physical_diff(&new_context, &new_schema_clone, &introspection);
 
     let primary_key_errors: Vec<_> = db_diff.modified_records.iter().flat_map(|record| {
         record.changes.iter().filter_map(move |change| match change {

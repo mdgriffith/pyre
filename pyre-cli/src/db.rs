@@ -153,6 +153,9 @@ pub fn migration_validation_changes(db_diff: &diff::Diff) -> Vec<String> {
     }
 
     for record_diff in &db_diff.modified_records {
+        if record_diff.changes.is_empty() {
+            changes.push(format!("changed relationships {}", record_diff.name));
+        }
         for change in &record_diff.changes {
             match change {
                 diff::RecordChange::AddedField(column) => {
