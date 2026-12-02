@@ -45,6 +45,9 @@ jobs:
       - name: Check formatting
         run: cargo fmt --check
 
+      - name: Test release publishing
+        run: node --test scripts/publish-release.test.cjs
+
       - name: Build server WASM runtime
         run: |
           wasm-pack build --target web wasm
