@@ -1954,7 +1954,7 @@ version = "0.0.0"
 edition = "2021"
 
 [dependencies]
-libsql = "0.9.11"
+libsql = "0.10.0"
 pyre = {{ path = {:?} }}
 serde = {{ version = "1.0.203", features = ["derive"] }}
 serde_json = "1.0.117"

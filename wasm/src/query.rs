@@ -149,7 +149,7 @@ type EventPayload
 
 record Event {
     @public
-    id       Int @id
+    id       Id.Uuid @id
     ownerId  Int @immutable
     code     String @immutable
     payload  EventPayload @immutable
@@ -180,21 +180,21 @@ record Event {
     #[test]
     fn query_to_sql_enforces_immutable_assignments_before_generating_sql() {
         assert_immutable_error(
-            "update SetOwner($id: Int, $ownerId: Int) { event { @where { id == $id } ownerId = $ownerId } }",
+            "update SetOwner($id: Event.id, $ownerId: Int) { event { @where { id == $id } ownerId = $ownerId } }",
             "ownerId",
         );
         assert_immutable_error(
-            "update SetCode($id: Int) { event { @where { id == $id } code = \"fixed\" } }",
+            "update SetCode($id: Event.id) { event { @where { id == $id } code = \"fixed\" } }",
             "code",
         );
         assert_immutable_error(
-            "update SetPayload($id: Int, $title: String) { event { @where { id == $id } payload = Created { title = $title } } }",
+            "update SetPayload($id: Event.id, $title: String) { event { @where { id == $id } payload = Created { title = $title } } }",
             "payload",
         );
 
         let sql = query_to_sql(
             &context(),
-            "update Rename($id: Int, $title: String) { event { @where { id == $id } title = $title ownerId } }",
+            "update Rename($id: Event.id, $title: String) { event { @where { id == $id } title = $title ownerId } }",
         )
         .expect("mutable update should generate SQL");
         assert!(!sql.is_empty());

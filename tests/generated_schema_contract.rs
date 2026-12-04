@@ -239,7 +239,7 @@ path = "verify.rs"
 
 [dependencies]
 pyre = {{ path = {root:?} }}
-libsql = "0.9.11"
+libsql = "0.10.0"
 serde_json = "1.0.117"
 tokio = {{ version = "1.38.0", features = ["macros", "rt-multi-thread"] }}
 "#
