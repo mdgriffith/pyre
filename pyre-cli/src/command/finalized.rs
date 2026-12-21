@@ -257,6 +257,15 @@ pub async fn promote(
         .map_err(other)
 }
 
+fn read_migration_input(flag: &str, path: &Path) -> io::Result<String> {
+    std::fs::read_to_string(path).map_err(|error| {
+        io::Error::new(
+            error.kind(),
+            format!("{flag} expects a file path. Save inline content to a file and pass its path. Could not read file: {error}"),
+        )
+    })
+}
+
 pub async fn author(
     options: &Options<'_>,
     catalog: &MigrationCatalogOptions,
@@ -283,11 +292,13 @@ pub async fn author(
         } => {
             let (source, identities) = match schema {
                 Some(path) => (
-                    std::fs::read_to_string(path)?,
+                    read_migration_input("--schema", path)?,
                     external_identities
                         .as_ref()
                         .map(|path| -> io::Result<_> {
-                            serde_json::from_slice(&std::fs::read(path)?).map_err(other)
+                            let json = read_migration_input("--external-identities", path)?;
+                            serde_json::from_str(&json)
+                                .map_err(|e| other(format!("--external-identities: {e}")))
                         })
                         .transpose()?
                         .unwrap_or_default(),

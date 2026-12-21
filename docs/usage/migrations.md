@@ -16,6 +16,13 @@ pyre migrate app.db
 
 Use `--namespace Billing` when working with a named namespace and `--migration-dir` to set a non-default filesystem location. The chain is ordered by predecessor hashes; folder names are for people. Commit finalized folders with the exact file bytes intact.
 
+To generate a draft from a standalone target schema, pass file paths for both inputs. `target.pyre` contains the complete target schema for the namespace. `identities.json` contains a JSON array of external identity definitions. Omit `--external-identities` if none are needed.
+
+```sh
+pyre migration --namespace Billing create add_notes --draft \
+  --schema target.pyre --external-identities identities.json
+```
+
 ## Drafts and fixture checks
 
 `migration create NAME --draft` prepares an editable draft even when the schema is unchanged. Automatic generation compares against the latest finalized schema. Changes requiring explicit SQL, and candidates that fail replay, remain drafts. After editing `migration.sql` and optionally adding `assertions/*.sql`, run:

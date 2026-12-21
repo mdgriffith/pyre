@@ -297,11 +297,11 @@ enum MigrationCommand {
         draft: bool,
         #[arg(long)]
         grace: Option<String>,
-        /// Use standalone schema text instead of the working project schema.
-        #[arg(long)]
+        /// Path to a standalone schema file to use instead of the working project schema.
+        #[arg(long, value_name = "FILE")]
         schema: Option<std::path::PathBuf>,
-        /// External identity definitions for --schema, as a JSON array.
-        #[arg(long, requires = "schema")]
+        /// Path to a JSON file containing an array of external identity definitions for --schema.
+        #[arg(long, requires = "schema", value_name = "FILE")]
         external_identities: Option<std::path::PathBuf>,
     },
     /// Replay and verify finalized history, and optionally a named draft.

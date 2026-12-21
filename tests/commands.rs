@@ -3154,6 +3154,42 @@ async fn test_namespaced_migrate_push_records_standalone_shared_session_types() 
 }
 
 #[test]
+fn migration_create_expects_files_for_standalone_inputs() {
+    let ctx = TestContext::new();
+    write_basic_schema(&ctx);
+    let inline = "x".repeat(1024);
+    ctx.run_command("migration")
+        .args(["create", "initial", "--schema", &inline])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("--schema expects a file path"));
+
+    let create = [
+        "create",
+        "initial",
+        "--draft",
+        "--schema",
+        "pyre/schema.pyre",
+        "--external-identities",
+    ];
+    ctx.run_command("migration")
+        .args(create)
+        .arg(format!("[\"{inline}\"]"))
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains(
+            "--external-identities expects a file path",
+        ));
+
+    std::fs::write(ctx.workspace_path.join("identities.json"), "[]").unwrap();
+    ctx.run_command("migration")
+        .args(create)
+        .arg("identities.json")
+        .assert()
+        .success();
+}
+
+#[test]
 fn test_migrate_without_migrations_shows_targeted_error() {
     let ctx = TestContext::new();
     write_basic_schema(&ctx);
