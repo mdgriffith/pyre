@@ -570,6 +570,72 @@ fn generated_rust_server(
 }
 
 #[test]
+fn generated_rust_boxes_inline_enum_cycles() {
+    let mut schema = ast::Schema::default();
+    parser::run(
+        "schema.pyre",
+        r#"
+@syncable(false)
+type Predicate
+    = Alive
+    | Self
+    | Not { predicate Predicate }
+    | Maybe { next Predicate? }
+    | Old @retired
+type Expression = Literal | At { moment HistoricalMoment }
+type HistoricalMoment = BeforeOccurrence { expression Json<Expression> }
+type Rule = Body { rules List<Rule>, indexed Dict<Rule>, condition Predicate }
+"#,
+        &mut schema,
+    )
+    .expect("schema parses");
+    let database = ast::Database {
+        schemas: vec![schema],
+    };
+    let context = typecheck::check_schema(&database).expect("schema typechecks");
+    let mut files = vec![];
+    let rust = Path::new("rust");
+    pyre::generate::server::rust::generate_queries(
+        &context,
+        &ast::QueryList { queries: vec![] },
+        rust,
+        &mut files,
+    );
+    pyre::generate::server::rust::generate_schema(&context, &database, rust, &mut files);
+    let generated = |path: &str| {
+        &files
+            .iter()
+            .find(|file| file.path == rust.join(path))
+            .unwrap()
+            .contents
+    };
+    let server = generated("server.rs");
+    for expected in [
+        "#[serde(rename = \"Self\")]\n    Self_,",
+        "predicate: Box<Predicate>",
+        "next: Option<Box<Predicate>>",
+        "predicate: Box<_PyreWrite_Predicate>",
+        "moment: HistoricalMoment",
+        "expression: Box<Expression>",
+        "rules: Vec<Rule>",
+        "indexed: std::collections::HashMap<String, Rule>",
+        "condition: Predicate",
+    ] {
+        assert!(server.contains(expected), "missing {expected}:\n{server}");
+    }
+    let seed = generated("seed.rs");
+    for expected in [
+        "#[serde(rename = \"Self\")]\n    Self_,",
+        "predicate: Box<SeedPredicate>",
+        "next: SeedField<Box<SeedPredicate>>",
+        "expression: Box<SeedExpression>",
+        "rules: Vec<SeedRule>",
+    ] {
+        assert!(seed.contains(expected), "missing {expected}:\n{seed}");
+    }
+}
+
+#[test]
 fn generated_rust_preserves_nested_identity_types() {
     let mut schema = ast::Schema::default();
     parser::run("schema.pyre", r#"

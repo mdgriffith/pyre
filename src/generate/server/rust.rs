@@ -265,18 +265,102 @@ fn concrete_rust_type(type_: &ast::ConcreteSerializationType) -> String {
     }
 }
 
-fn seed_custom_types(context: &typecheck::Context) -> String {
+fn enum_types(context: &typecheck::Context) -> Vec<(&str, &[ast::Variant])> {
     let mut types = context
         .types
         .iter()
         .filter_map(|(name, (definition, type_))| match (definition, type_) {
             (crate::error::DefInfo::Def(_), typecheck::Type::OneOf { variants }) => {
-                Some((name, variants))
+                Some((name.as_str(), variants.as_slice()))
             }
             _ => None,
         })
         .collect::<Vec<_>>();
     types.sort_by(|(left, _), (right, _)| left.cmp(right));
+    types
+}
+
+// Only inline fields contribute to enum size. Vec and HashMap already
+// provide indirection, while typed JSON and Option preserve the dependency.
+fn inline_target(type_: &ast::ColumnType) -> Option<&str> {
+    match type_ {
+        ast::ColumnType::Custom(name) => Some(name),
+        ast::ColumnType::Nullable(inner) | ast::ColumnType::JsonTyped(inner) => {
+            inline_target(inner)
+        }
+        _ => None,
+    }
+}
+
+fn boxed_edges<'a>(
+    types: &[(&'a str, &'a [ast::Variant])],
+    write: bool,
+) -> HashSet<(&'a str, &'a str)> {
+    #[derive(Default)]
+    struct Graph<'a> {
+        edges: HashMap<&'a str, Vec<&'a str>>,
+        active: HashSet<&'a str>,
+        boxed: HashSet<(&'a str, &'a str)>,
+    }
+    impl<'a> Graph<'a> {
+        fn visit(&mut self, name: &'a str) {
+            let Some(targets) = self.edges.remove(name) else {
+                return;
+            };
+            self.active.insert(name);
+            for target in targets {
+                if self.active.contains(target) {
+                    self.boxed.insert((name, target));
+                } else {
+                    self.visit(target);
+                }
+            }
+            self.active.remove(name);
+        }
+    }
+
+    let mut graph = Graph::default();
+    for &(name, variants) in types {
+        for variant in variants {
+            if write && variant.lifecycle == ast::Lifecycle::Retired {
+                continue;
+            }
+            for field in variant.fields.iter().flatten() {
+                if let ast::Field::Column(column) = field {
+                    if let Some(target) = inline_target(&column.type_) {
+                        graph.edges.entry(name).or_default().push(target);
+                    }
+                }
+            }
+        }
+    }
+    // Visit in sorted order so the choice of back edges is stable.
+    for &(name, _) in types {
+        graph.visit(name);
+    }
+    graph.boxed
+}
+
+fn variant_field_type(
+    type_: &ast::ColumnType,
+    boxed: bool,
+    render: impl Fn(&ast::ColumnType) -> String,
+) -> String {
+    if !boxed {
+        return render(type_);
+    }
+    match type_ {
+        ast::ColumnType::Nullable(inner) => {
+            format!("Option<{}>", variant_field_type(inner, true, render))
+        }
+        ast::ColumnType::JsonTyped(inner) => variant_field_type(inner, true, render),
+        _ => format!("Box<{}>", render(type_)),
+    }
+}
+
+fn seed_custom_types(context: &typecheck::Context) -> String {
+    let types = enum_types(context);
+    let boxed = boxed_edges(&types, false);
 
     let mut result = String::new();
     for (name, variants) in types {
@@ -294,6 +378,8 @@ fn seed_custom_types(context: &typecheck::Context) -> String {
                         let ast::Field::Column(column) = field else {
                             continue;
                         };
+                        let needs_box = inline_target(&column.type_)
+                            .is_some_and(|target| boxed.contains(&(name, target)));
                         result.push_str(&format!("        #[serde(rename = {:?}", column.name));
                         if column.nullable || matches!(column.type_, ast::ColumnType::Nullable(_)) {
                             result
@@ -301,14 +387,18 @@ fn seed_custom_types(context: &typecheck::Context) -> String {
                             result.push_str(&format!(
                                 "        {}: SeedField<{}>,\n",
                                 to_field_name(&column.name),
-                                seed_rust_type(seed_non_null_type(&column.type_))
+                                variant_field_type(
+                                    seed_non_null_type(&column.type_),
+                                    needs_box,
+                                    seed_rust_type
+                                )
                             ));
                         } else {
                             result.push_str(")]\n");
                             result.push_str(&format!(
                                 "        {}: {},\n",
                                 to_field_name(&column.name),
-                                seed_rust_type(&column.type_)
+                                variant_field_type(&column.type_, needs_box, seed_rust_type)
                             ));
                         }
                     }
@@ -608,21 +698,13 @@ fn rust_type_for_column(type_: &ast::ColumnType) -> String {
 }
 
 fn custom_types(context: &typecheck::Context) -> String {
-    let mut types = context
-        .types
-        .iter()
-        .filter_map(|(name, (definition, type_))| match (definition, type_) {
-            (crate::error::DefInfo::Def(_), typecheck::Type::OneOf { variants }) => {
-                Some((name, variants))
-            }
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    types.sort_by(|(left, _), (right, _)| left.cmp(right));
+    let types = enum_types(context);
+    let read_boxes = boxed_edges(&types, false);
+    let write_boxes = boxed_edges(&types, true);
 
     let mut result = String::new();
     for (name, variants) in types {
-        let read_type = ast::ColumnType::Custom(name.clone());
+        let read_type = ast::ColumnType::Custom(name.to_owned());
         let write_type = crate::schema_lifecycle::write_type(context, &read_type);
         for (type_, write) in std::iter::once((&read_type, false))
             .chain((read_type != write_type).then_some((&write_type, true)))
@@ -654,14 +736,19 @@ fn custom_types(context: &typecheck::Context) -> String {
                                     column.name
                                 ));
                             }
-                            let mut field_type = if write {
-                                rust_type_for_column(&crate::schema_lifecycle::write_type(
-                                    context,
-                                    &column.type_,
-                                ))
-                            } else {
-                                rust_type_for_column(&column.type_)
-                            };
+                            let boxed = if write { &write_boxes } else { &read_boxes };
+                            let needs_box = inline_target(&column.type_)
+                                .is_some_and(|target| boxed.contains(&(name, target)));
+                            let mut field_type =
+                                variant_field_type(&column.type_, needs_box, |t| {
+                                    if write {
+                                        rust_type_for_column(&crate::schema_lifecycle::write_type(
+                                            context, t,
+                                        ))
+                                    } else {
+                                        rust_type_for_column(t)
+                                    }
+                                });
                             if column.nullable {
                                 field_type = format!("Option<{}>", field_type);
                             }
@@ -709,6 +796,10 @@ fn to_pascal_name(name: &str) -> String {
     }
     if result.starts_with(|ch: char| ch.is_ascii_digit()) {
         result.insert(0, '_');
+    }
+    // Rust also forbids `Self` as a raw identifier.
+    if result == "Self" {
+        result.push('_');
     }
     result
 }
