@@ -36,8 +36,8 @@ test("WASM seed matches the native fixture and persists both directions of neste
       .toEqual([[4, 1], [5, 2]]);
     expect((await db.execute(`select status, status__type as payload,
       json_extract(jsonStatus, '$._type') as jsonTag,
-      json_extract(jsonColor, '$') as jsonColor from posts where id = 5`)).rows[0])
-      .toEqual({ status: "Draft", payload: null, jsonTag: "Draft", jsonColor: "Blue" });
+      color, json_extract(jsonColor, '$._type') as jsonColor from posts where id = 5`)).rows[0])
+      .toEqual({ status: "Draft", payload: null, jsonTag: "Draft", color: "Blue", jsonColor: "Blue" });
     expect(await seed(db, { posts: [{
       authorId: 1, title: "Missing payload", metadata: {}, status: "Draft", jsonStatus: "Published",
     }] })).toMatchObject({
@@ -123,6 +123,18 @@ test("WASM seed preserves caller table order and ignores TEMP shadows", async ()
     }, { namespace: "Fixtures" })).toMatchObject({ kind: "success" });
     expect((await db.execute("select name from main.users where id = 42")).rows[0].name).toBe("Parent");
     expect((await db.execute("select title from main.posts where authorId = 42")).rows[0].title).toBe("Child");
+  } finally { close(); }
+});
+
+test("WASM seed stores nested enums as tagged objects for both input forms", async () => {
+  const { db, close } = seedDatabase();
+  try {
+    await initDisposableDatabase(db, "Fixtures", fixtureFile("typed-json.pyre"));
+    const payload = { _type: "Painted", color: { _type: "Blue" } };
+    const groups = { group: [null, payload, { ...payload, color: "Blue" }] };
+    expect(await seed(db, { entries: [{ payload, groups }] })).toMatchObject({ kind: "success" });
+    const row = (await db.execute("select json(groups) as stored from entries")).rows[0];
+    expect(JSON.parse(String(row.stored))).toEqual({ group: [null, payload, payload] });
   } finally { close(); }
 });
 

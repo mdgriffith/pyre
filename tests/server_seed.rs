@@ -25,6 +25,42 @@ async fn seed_matches_wasm_conformance_fixture() -> Result<(), Box<dyn std::erro
 }
 
 #[tokio::test]
+async fn seed_matches_mutation_for_nested_json_enums() -> Result<(), Box<dyn std::error::Error>> {
+    let db = TestDatabase::new(include_str!("fixtures/seed/typed-json.pyre")).await?;
+    let conn = db.db.connect()?;
+    let payload = json!({"_type": "Painted", "color": {"_type": "Blue"}});
+    let groups = json!({"group": [null, payload, payload]});
+    seed::seed(
+        &conn,
+        json!({"entries": [{
+            "payload": payload,
+            "groups": {"group": [null, payload, {"_type": "Painted", "color": "Blue"}]}
+        }]}),
+    )
+    .await?;
+    db.execute_insert_with_params(
+        r#"insert CreateEntry($payload: Json<Payload>, $groups: Json<Dict<List<Payload?>>>) {
+            entry {
+                payload = $payload
+                groups = $groups
+            }
+        }"#,
+        [
+            ("payload".into(), libsql::Value::Text(payload.to_string())),
+            ("groups".into(), libsql::Value::Text(groups.to_string())),
+        ]
+        .into(),
+    )
+    .await?;
+    let mut rows = conn.query("SELECT json(groups) FROM entries", ()).await?;
+    for _ in 0..2 {
+        let raw = rows.next().await?.unwrap().get::<String>(0)?;
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&raw)?, groups);
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn seed_rejects_invalid_typed_json_and_rolls_back() -> Result<(), Box<dyn std::error::Error>>
 {
     let db = TestDatabase::new(include_str!("fixtures/seed/typed-json.pyre")).await?;
@@ -34,6 +70,10 @@ async fn seed_rejects_invalid_typed_json_and_rolls_back() -> Result<(), Box<dyn 
         "groups": {"group": [null, {"_type": "Payload", "count": 2}]}
     });
     for (invalid, path) in [
+        (
+            json!({"payload": {"_type": "Painted", "color": "Green"}, "groups": {}}),
+            "entries[1].payload.color has unknown variant 'Green'",
+        ),
         (
             json!({"payload": {"_type": "Payload", "count": "wrong"}, "groups": {}}),
             "entries[1].payload.count",

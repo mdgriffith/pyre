@@ -127,7 +127,11 @@ Rust uses the same approach: extend a table's `Vec` before a combined call, or a
 
 ## JSON And Custom Types
 
-Seed accepts a fieldless variant (`Draft` or `Draft {}` in the schema) as either `"Draft"` or `{ "_type": "Draft" }`, for both a direct custom column and a typed JSON value (including within lists and dictionaries). A variant with payload fields requires an object with `_type` and its declared payload; if a payload field is named `type`, include it alongside `_type`. Pyre normalizes mixed unions to tagged objects in JSON and in seed responses; pure enums declared without braces use strings in both. For a direct custom column, SQLite stores the tag in the main column and any payload in separate columns.
+Seed accepts a fieldless variant (`Draft` or `Draft {}` in the schema) as either `"Draft"` or `{ "_type": "Draft" }`. A variant with payload fields requires an object with `_type` and its declared payload; if a payload field is named `type`, include it alongside `_type`.
+
+Inside typed JSON, seed stores and returns tagged objects, including pure enums nested in lists, dictionaries, or variant fields. For example, given `type Color = Red | Blue`, seeding `"Blue"` into `Json<Color>` produces `{ "_type": "Blue" }`. A standalone `Color` column still stores and returns `"Blue"`. For direct custom columns with payloads, SQLite stores the tag and payload fields in separate columns.
+
+Older fixtures may have stored strings at enum positions in typed JSON. Check the raw JSON before TypeScript decoding, which accepts both forms. For example, `json_type(jsonColor, '$') = 'text'` identifies string values in a `Json<Color>` column. Reseed disposable templates and recreate disposable copies. For databases with data to preserve, back up each database and migrate only the affected enum values to tagged objects. Updating a template leaves existing copies unchanged.
 
 For a JSON column:
 

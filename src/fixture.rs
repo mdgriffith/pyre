@@ -575,14 +575,8 @@ fn normalize_json(
                 .map(JsonValue::Object)
         }
         ColumnType::Custom(type_name) => {
-            let Constructed {
-                tag,
-                fields,
-                is_enum,
-            } = constructed_fields(context, type_name, value, path)?;
-            if is_enum {
-                return Ok(JsonValue::String(tag.to_owned()));
-            }
+            let Constructed { tag, fields } = constructed_fields(context, type_name, value, path)?;
+            // Typed JSON uses tagged objects even for fieldless enums.
             let mut result = serde_json::Map::new();
             result.insert("_type".to_owned(), JsonValue::String(tag.to_owned()));
             for (column, item) in fields {
@@ -611,7 +605,6 @@ fn normalize_json(
 struct Constructed<'a> {
     tag: &'a str,
     fields: Vec<(&'a ast::Column, &'a JsonValue)>,
-    is_enum: bool,
 }
 
 fn constructed_fields<'a>(
@@ -682,7 +675,6 @@ fn constructed_fields<'a>(
     Ok(Constructed {
         tag,
         fields: values,
-        is_enum: is_pure_enum(variants),
     })
 }
 
@@ -698,7 +690,7 @@ fn serialize_constructed(
     path: &str,
     output: &mut Vec<(String, SqlValue)>,
 ) -> Result<(), Error> {
-    let Constructed { tag, fields, .. } = constructed_fields(context, type_name, value, path)?;
+    let Constructed { tag, fields } = constructed_fields(context, type_name, value, path)?;
     output.push((physical_name.to_string(), SqlValue::Text(tag.to_string())));
     for (column, value) in fields {
         serialize_column(

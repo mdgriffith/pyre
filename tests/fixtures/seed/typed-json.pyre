@@ -1,6 +1,9 @@
 @syncable(false)
+type Color = Red | Blue
+
 type Payload
     = Payload { count Int }
+    | Painted { color Color }
 
 record Entry {
     id Id.Int @id

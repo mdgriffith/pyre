@@ -3805,6 +3805,7 @@ type TokenPayload
    = TokenPayload {
         labels List<String>
         marker Marker
+        kind GameKind
      }
 
 type Marker
@@ -3869,6 +3870,7 @@ const seeded = await seed(db, {
         _type: "TokenPayload",
         labels: ["alpha", "beta"],
         marker: { _type: "End", reason: "finished" },
+        kind: "Campaign",
       },
       placement: { _type: "World", x: 10, y: 20, scale: 100 },
     },
@@ -3898,6 +3900,9 @@ if (!result || !Array.isArray(result.token) || result.token.length !== 1) {
 }
 
 const token = result.token[0];
+if (token.payload?.kind !== "Campaign") {
+  throw new Error(`Expected decoded nested enum, got: ${JSON.stringify(token.payload)}`);
+}
 if (token.name !== "seeded token") {
   throw new Error(`Unexpected token name: ${JSON.stringify(token)}`);
 }
